@@ -1,0 +1,50 @@
+# gitleaks config: the built-in rules (API keys, tokens, private keys...)
+# plus homelab-specific ones. Runs in the pre-commit hook AND in GitHub Actions,
+# so these rules protect you even where ~/.config/homelab-sanitize/secrets.map
+# doesn't exist.
+title = "homelab"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "wireguard-key"
+description = "WireGuard public/private/preshared key"
+regex = '''(?i)(?:public|private|preshared)-?key\s*=\s*"?([A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=)'''
+secretGroup = 1
+keywords = ["key"]
+
+[[rules]]
+id = "mikrotik-ddns-hostname"
+description = "MikroTik IP Cloud DDNS name (resolves to the home public IP)"
+regex = '''\b[a-z0-9]{6,20}\.sn\.mynetname\.net\b'''
+keywords = ["mynetname"]
+
+[[rules]]
+id = "public-ipv4"
+description = "Public IPv4 address (private, CGNAT, reserved and doc ranges are allowed)"
+regex = '''(?:^|[^\d.])((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})(?:$|[^\d])'''
+secretGroup = 1
+  [[rules.allowlists]]
+  regexTarget = "secret"
+  regexes = [
+    '''^10\.''',
+    '''^127\.''',
+    '''^0\.''',
+    '''^169\.254\.''',
+    '''^192\.168\.''',
+    '''^172\.(1[6-9]|2\d|3[01])\.''',
+    '''^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.''',
+    '''^(22[4-9]|2[3-5]\d)\.''',
+    '''^(192\.0\.2|198\.51\.100|203\.0\.113)\.''',
+    '''^(1\.1\.1\.1|1\.0\.0\.1|8\.8\.8\.8|8\.8\.4\.4|9\.9\.9\.9|149\.112\.112\.112)$''',
+  ]
+
+[[rules]]
+id = "email-address"
+description = "Personal email address"
+regex = '''\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'''
+keywords = ["@"]
+  [[rules.allowlists]]
+  regexTarget = "match"
+  regexes = ['''@users\.noreply\.github\.com$''', '''@example\.(com|org|net)$''']

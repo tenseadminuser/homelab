@@ -1,0 +1,47 @@
+# --- Never in this repo ---------------------------------------------------
+# Backups and archives (they go to NietoNAS)
+*.gpg
+*.asc
+*.tar
+*.tar.gz
+*.tgz
+*.zst
+*.vma*
+*.backup
+*.bak
+
+# Proxmox: guest backups, encrypted host-config backups, and the secrets folder
+vzdump-*
+hostcfg-*
+*.partial
+priv/
+*.pw
+
+# Keys, certificates, password databases
+*.key
+*.pem
+*.p12
+*.pfx
+*.kdbx
+id_*
+!*.pub.example
+
+# Secrets and local overrides
+.env
+.env.*
+secrets/
+*.map
+!secrets.map.example
+*.local
+
+# Unsanitized material (should live in ~/homelab-raw, but just in case)
+raw/
+*.raw
+*.orig
+
+# Editor / OS noise
+*.swp
+*~
+.DS_Store
+.vscode/
+.idea/
