@@ -1,6 +1,6 @@
 # Incident 2026-12-16: proxmox-tower root filesystem went read-only (SATA connection fault)
 
-**Status:** Resolved · **Severity:** Medium (node management lost for ~20 h; no data loss; Sharkord stayed up apart from two short planned shutdowns)
+**Status:** Resolved (follow-ups #2, #5, #6 still open as of 2026-12-22) · **Severity:** Medium (node management lost for ~20 h; no data loss; Sharkord stayed up apart from two short planned shutdowns)
 **Node:** proxmox-tower (192.168.0.82) · **Cluster:** 3 nodes (proxmox-dell .80, proxmox-asus .81, proxmox-tower .82)
 
 ## Summary
@@ -37,6 +37,7 @@ The problem was found that evening during unrelated VLAN work, when the node's w
 | ~22:45 | Shutdown #2; **connectors reseated again (same SATA cable, same power plug)**, M500 connections checked |
 | 22:47 | All 4 SATA disks link up once, **0 exceptions / resets**. `tank` resilvered 30.4 MB in <1 s with 0 errors; 1 CKSUM on the M500 repaired from the mirror |
 | 22:49 | `zpool clear` + `zpool scrub tank`: **0 errors**. Incident resolved |
+| 23:14 | Post-check: `pve-root` filesystem state `clean` (fsck ran on the 22:32 boot); no leftover `unused0` volumes on `local-lvm` |
 
 ## Root cause
 
@@ -62,24 +63,26 @@ Evidence:
 
 | # | Action | Why |
 |---|---|---|
-| 1 | **Set up alerts:** `smartd` email (CRC, reallocated, pending), ZFS ZED email (pool degraded, scrub results), and a kernel-log watch for `ata.*exception\|hard resetting link` | The failure started at 02:56 and went unnoticed for ~19 h |
-| 2 | **Record the CRC values after the fix** for the Intel boot disk `PEPR216000F3160DGN` and the Crucial M500 `14190C20C158`, and check them every few days for a week | A rising CRC count means the connection is going bad again |
-| 3 | **Monthly ZFS scrub** of `tank` (check that the Proxmox scrub timer is active) with results emailed (ZED) | Catches silent errors early |
-| 4 | **Keep data off the boot disk:** remove the leftover `unused0` disks of CT 120/121 on `local-lvm`; put new guests on `tank` or `nvme-lvm` | A boot-disk failure then never touches guest data |
-| 5 | **Plan to retire the Intel 320 as boot disk** (~2011 SSD, 21,000+ power-on hours) | Healthy today, but old. Its replacement can be planned now instead of rushed later |
-| 6 | **Cable hygiene in the tower:** label each disk by serial; avoid splitters or daisy chains where possible; secure cables so working inside the case doesn't disturb neighbours | Two disks were affected by connector problems in one evening |
-| 7 | **Remove the rescue copies after a week of stability:** `/root/tower-rescue/` on proxmox-dell and `/mnt/tower-backup/rescue/` on the tower | Don't confuse old copies with real backups |
-| 8 | **Regular vzdump backups** of CT 120/121 to storage off this node (NietoNAS) | So recovery never depends on a manual rescue again |
+| 1 | ✅ **Done 2026-12-18:** `smartd` email (CRC, reallocated, pending), ZFS ZED email (pool degraded, scrub results), and a kernel-log watch (`sata-watch`) on all three nodes, via Proton SMTP. See `guides/disk-alerting.md` | The failure started at 02:56 and went unnoticed for ~19 h |
+| 2 | **Baseline recorded 2026-12-18** (see disk map). `smartd -R 199!` now mails on any CRC change, so no manual checks. Mark done ~2026-12-25 if no CRC-change mail arrives | A rising CRC count means the connection is going bad again |
+| 3 | ✅ **Done 2026-12-18:** scrub runs 2nd Sunday 00:24 via `/etc/cron.d/zfsutils-linux`; ZED mails every scrub result (`ZED_NOTIFY_VERBOSE=1`) | Catches silent errors early |
+| 4 | ✅ **Done (checked 2026-12-16):** no `unused0` entries on CT 120/121 and `local-lvm` is empty. Ongoing rule: put new guests on `tank` or `nvme-lvm`, not the boot disk | A boot-disk failure then never touches guest data |
+| 5 | **Plan to retire the Intel 320 as boot disk** (~2011 SSD, 21,000+ power-on hours). Open 2026-12-22: no viable replacement drive chosen yet | Healthy today, but old. Its replacement can be planned now instead of rushed later |
+| 6 | **Cable hygiene in the tower:** replace the boot disk's SATA data cable (the one that failed was only reseated); label each disk by serial; avoid splitters or daisy chains where possible; secure cables so working inside the case doesn't disturb neighbours | Two disks were affected by connector problems in one evening |
+| 7 | ✅ **Done 2026-12-20:** rescue copies deleted (`/root/tower-rescue/` on proxmox-dell, `/mnt/tower-backup/rescue/` on the tower), right after the first restore test PASS (#8). The protected pre-NAS vzdump baseline on `tower-backup` is kept | Don't confuse old copies with real backups |
+| 8 | ✅ **Done 2026-12-20:** job `nightly-all` (all guests, 04:15, retention 14/8/12) + nightly encrypted host-config backups (04:00) to NietoNAS, failure-only email tested; **restore test PASS**: CT 120 restored on proxmox-asus/local-lvm in 30 s + 8 s boot, `sharkord` active, data folder 40 MB. See `guides/proxmox-backups.md` | So recovery never depends on a manual rescue again |
 
 ## Disk map (proxmox-tower, after the fix: identify by serial, `sdX` names can change)
 
-| Serial | Model | Role |
-|---|---|---|
-| `PEPR216000F3160DGN` | Intel 320 160 GB | **Boot disk** (LVM `pve`: root, swap, `local-lvm`) |
-| `CVPR2080019K160DGN` | Intel 320 160 GB | `tower-backup` (`/mnt/tower-backup`) |
-| `14190C20C158` | Crucial M500 240 GB | `tank` mirror member |
-| `S2TWNX0J101827` | Samsung PM863a 240 GB | `tank` mirror member (had 20 reallocated sectors on 2026-12-14) |
-| `26050609621000011` | FIKWOT FX991 1 TB NVMe | `nvme-lvm` |
+| Serial | Model | Role | SMART baseline 2026-12-18 01:21 |
+|---|---|---|---|
+| `PEPR216000F3160DGN` | Intel 320 160 GB | **Boot disk** (LVM `pve`: root, swap, `local-lvm`) | CRC **66** (all from the incident), realloc 0, 21,261 h |
+| `CVPR2080019K160DGN` | Intel 320 160 GB | `tower-backup` (`/mnt/tower-backup`) | CRC 0, realloc 0, 18,315 h |
+| `14190C20C158` | Crucial M500 240 GB | `tank` mirror member | CRC **2** (likely the incident disconnect), realloc 0, pending 0, 41,686 h |
+| `S2TWNX0J101827` | Samsung PM863a 240 GB | `tank` mirror member | CRC **139**, realloc **20**, reported-uncorrectable (187) **2250**: all unchanged since smartd's first log entry 2026-10-11, so historic (used drive). Pending 0, wear 99, 32,296 h. Weakest disk in `tank`; first candidate for replacement |
+| `26050609621000011` | FIKWOT FX991 1 TB NVMe | `nvme-lvm` | Media errors 0, error log 0 |
+
+Rule: these are the "before" values. Any `smartd` mail about attribute 5 or 199 means a value moved from here. A rising 199 means a cable/connector problem; a rising 5 means the flash itself is wearing out.
 
 ## Useful commands from this incident
 
