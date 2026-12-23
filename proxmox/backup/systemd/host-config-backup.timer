@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly host-config backup (04:00, just before the 04:15 vzdump job)
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

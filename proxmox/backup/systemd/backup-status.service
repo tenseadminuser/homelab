@@ -1,0 +1,8 @@
+[Unit]
+Description=Backup dead man's switch: mail if any backup is stale or a job failed
+Wants=network-online.target
+After=network-online.target pve-cluster.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backup-status --alert

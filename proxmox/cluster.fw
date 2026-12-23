@@ -1,0 +1,16 @@
+[OPTIONS]
+
+enable: 1
+
+[IPSET management] # As instructed by Sharkord artifact
+
+10.10.10.0/24 # Wireguard VPN
+192.168.0.0/24 # for sharkord
+
+[RULES]
+
+IN ACCEPT -source 10.10.10.0/24 -p icmp -log nolog
+IN ACCEPT -dest 192.168.0.82 -p tcp -dport 8008 -log nolog # Proxmenux
+IN ACCEPT -source +dc/management -p tcp -dport 22 -log nolog # SSH port
+IN ACCEPT -source +dc/management -p tcp -dport 8006 -log nolog # WebUI Firewall port
+
