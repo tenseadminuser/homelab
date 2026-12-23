@@ -16,7 +16,7 @@ A home infrastructure lab where I practice running real services the way product
 
 ## Highlights (start here)
 
-- **[Incident postmortem: Proxmox SATA failure](docs/incidents/2026-12-16-proxmox-tower-sata.md)**: timeline, root cause, what I changed afterwards.
+- **[Incident postmortem: Proxmox SATA failure](docs/incidents/2026-12-16-proxmox-tower-sata.md)**: timeline, root cause, and follow-ups. Alerting and nightly backups are done; cable replacement, disk labeling and retiring the aging boot SSD are still open.
 - **[Staged VLAN/DMZ rollout with rollbacks](docs/homelab-vlan-plan.md)**: how I changed a live network without locking myself out.
 - **[Sharkord build guide](docs/sharkord-lxc.md)** and **[troubleshooting runbook](docs/sharkord-troubleshooting.md)**: from container to public HTTPS, with symptoms mapped to fixes.
 - **[Secret-safe publishing pipeline](scripts/)**: configs are pulled from the lab, sanitized, scanned by gitleaks (locally and in CI), reviewed, then committed with SSH-signed commits.
