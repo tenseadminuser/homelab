@@ -1,0 +1,104 @@
+# Incident 2026-12-16: proxmox-tower root filesystem went read-only (SATA connection fault)
+
+**Status:** Resolved · **Severity:** Medium (node management lost for ~20 h; no data loss; Sharkord stayed up apart from two short planned shutdowns)
+**Node:** proxmox-tower (192.168.0.82) · **Cluster:** 3 nodes (proxmox-dell .80, proxmox-asus .81, proxmox-tower .82)
+
+## Summary
+
+At about 02:56 on 2026-12-16, the SATA link to proxmox-tower's **boot disk** (Intel 320 160 GB, serial `PEPR216000F3160DGN`) started failing writes with ATA bus errors. The kernel then switched the root filesystem to **read-only**, and the cluster filesystem service (`pmxcfs` / `pve-cluster`) stopped. As a result, the node's web UI (8006) stopped answering and Proxmox management of the node failed. The node still counted as a cluster member, and its containers (CT 120 Sharkord, CT 121 Caddy) **kept running**, because their disks live on the ZFS mirror `tank`, not on the boot disk.
+
+The problem was found that evening during unrelated VLAN work, when the node's web UI was unreachable. It was fixed by **reseating the existing SATA data cable and power plug**. **No hardware was replaced: same disks, same SATA cable, same power plug.** While the case was open, the Crucial M500 (one half of `tank`) briefly lost its connection, leaving `tank` degraded. Reseating its connectors brought it back, ZFS resilvered automatically, and a full scrub finished with 0 errors.
+
+## Impact
+
+| Area | Impact |
+|---|---|
+| Sharkord (CT 120) / Caddy (CT 121) | **Stayed up all day.** Down only for two short, planned shutdowns (~22:30 and ~22:45) |
+| proxmox-tower web UI / API | Down from ~02:56 to ~22:35 (`pveproxy` stuck waiting on the dead `pmxcfs`) |
+| Cluster | Stayed quorate (3 votes); config changes on the tower impossible while `pmxcfs` was down |
+| Data | **No loss.** Only cache files lost writes: `/var/cache/apt/*pkgcache.bin` (rebuilt) and one rrdcached journal file (a gap in the node's graphs) |
+| `tank` (ZFS mirror) | Degraded for ~20 min after the first repair (M500 disconnected); resilvered 30.4 MB, 1 checksum error repaired, scrub clean |
+
+## Timeline (local time, America/Phoenix)
+
+| Time | Event |
+|---|---|
+| 02:56 | Kernel logs `ATA bus error`, `interface fatal error`, `SError {10B8B LinkSeq DevExch}` on the boot disk's link; it keeps resetting and slowing to **1.5 Gbps / UDMA/33**. Writes fail; ext4 aborts its journal; **root remounted read-only**. `pmxcfs`: "commit transaction failed: disk I/O error", cluster connection stopped |
+| ~21:33 | During VLAN plan Stage 4 (switch 802.1Q change), `https://192.168.0.82:8006` is unreachable; .80 and .81 are fine. First suspicion: switch port 1 VLAN settings |
+| ~21:36 | `pvecm status` shows 3 votes, so the network is fine. Ping failures turn out to be the Proxmox firewall dropping ICMP |
+| ~21:40 | `ss -tlnp` shows `LISTEN 4097 4096 *:8006`: `pveproxy`'s queue of waiting connections is full and nothing is being accepted |
+| ~21:47 | `pve-cluster` journal shows **disk I/O error** at 02:56 |
+| ~21:53 | Confirmed: `/` is `emergency_ro`; `touch` fails with "Read-only file system" |
+| 22:02–22:16 | **Data protection:** full root-filesystem archives of CT 120/121 taken with `lxc-attach … tar` onto `/mnt/tower-backup` (separate disk), copied to proxmox-dell, sha256 verified; container configs and `.fw` files copied from `/etc/pve` on proxmox-dell; clean copy of Sharkord's data taken with the service stopped |
+| ~22:16 | `120.conf` / `121.conf` show `rootfs: tank:subvol-…`: the containers' disks are on ZFS `tank`, **not** on the boot disk. The leftover `unused0: local-lvm:…` copies are on the boot disk |
+| ~22:19 | Kernel log + SMART: no media errors (Reallocated 0, Uncorrectable 0, wear indicator at 100), but `UDMA_CRC_Error_Count = 66` and SError 10B8B/DevExch. **Diagnosis: SATA connection (cable/power/port), not the flash storage** |
+| ~22:30 | Shutdown #1; **SATA data cable reseated** (same cable). Boot: root `rw`, cluster quorate, web UI back, containers running |
+| ~22:38 | Follow-up check: the boot disk (now `ata1`) still had 3 link exceptions during early boot; the **Crucial M500 was not detected** (`ata2: SATA link down`), so `tank` was **DEGRADED** on the Samsung PM863a alone |
+| ~22:45 | Shutdown #2; **connectors reseated again (same SATA cable, same power plug)**, M500 connections checked |
+| 22:47 | All 4 SATA disks link up once, **0 exceptions / resets**. `tank` resilvered 30.4 MB in <1 s with 0 errors; 1 CKSUM on the M500 repaired from the mirror |
+| 22:49 | `zpool clear` + `zpool scrub tank`: **0 errors**. Incident resolved |
+
+## Root cause
+
+**A poorly seated SATA connection on proxmox-tower** (data and/or power at the connector). It caused link errors on the boot disk, failed writes, and an automatic read-only remount of `/`, which took `pmxcfs` and the web UI down with it.
+
+Evidence:
+- **Link-level errors, not media errors:** `ATA bus error`, SError `10B8B` (signal corruption), `LinkSeq`, `DevExch` (the device disappeared and reappeared), and the link repeatedly slowed down.
+- **The disk reported no bad blocks:** sense key `Aborted Command`, never `Medium Error`.
+- **SMART:** reallocated 0, uncorrectable 0, wear indicator at 100, but **CRC errors 66** (transfer errors on the cable).
+- **Reseating with identical hardware fixed it:** no disk, cable or power plug was replaced.
+
+**Contributing factor:** a single power lead feeding several disks makes one loose connector affect more than one disk. When the case was opened, the M500 also lost its connection, which suggests nearby or shared connectors are easy to disturb.
+
+**Not the cause:** the VLAN/switch change (Stage 4). It only made the existing failure visible. The errors started at 02:56, before any switch work.
+
+## What went well
+- **Containers were already off the boot disk** (moved to `tank` in the earlier storage plan), so Sharkord kept running and its data was never at risk from the boot disk.
+- **The ZFS mirror** absorbed the M500 dropping out and repaired itself with a resilver and scrub.
+- **Data was secured before any reboot:** two verified off-node copies plus the configs.
+- **Diagnosis came from logs, not guesses:** `ss`, the `pve-cluster` journal, the kernel log for that time window, and SMART narrowed it from "network / VLAN" to "web service" to "disk" to "SATA link".
+
+## What to improve / follow-ups
+
+| # | Action | Why |
+|---|---|---|
+| 1 | **Set up alerts:** `smartd` email (CRC, reallocated, pending), ZFS ZED email (pool degraded, scrub results), and a kernel-log watch for `ata.*exception\|hard resetting link` | The failure started at 02:56 and went unnoticed for ~19 h |
+| 2 | **Record the CRC values after the fix** for the Intel boot disk `PEPR216000F3160DGN` and the Crucial M500 `14190C20C158`, and check them every few days for a week | A rising CRC count means the connection is going bad again |
+| 3 | **Monthly ZFS scrub** of `tank` (check that the Proxmox scrub timer is active) with results emailed (ZED) | Catches silent errors early |
+| 4 | **Keep data off the boot disk:** remove the leftover `unused0` disks of CT 120/121 on `local-lvm`; put new guests on `tank` or `nvme-lvm` | A boot-disk failure then never touches guest data |
+| 5 | **Plan to retire the Intel 320 as boot disk** (~2011 SSD, 21,000+ power-on hours) | Healthy today, but old. Its replacement can be planned now instead of rushed later |
+| 6 | **Cable hygiene in the tower:** label each disk by serial; avoid splitters or daisy chains where possible; secure cables so working inside the case doesn't disturb neighbours | Two disks were affected by connector problems in one evening |
+| 7 | **Remove the rescue copies after a week of stability:** `/root/tower-rescue/` on proxmox-dell and `/mnt/tower-backup/rescue/` on the tower | Don't confuse old copies with real backups |
+| 8 | **Regular vzdump backups** of CT 120/121 to storage off this node (NietoNAS) | So recovery never depends on a manual rescue again |
+
+## Disk map (proxmox-tower, after the fix: identify by serial, `sdX` names can change)
+
+| Serial | Model | Role |
+|---|---|---|
+| `PEPR216000F3160DGN` | Intel 320 160 GB | **Boot disk** (LVM `pve`: root, swap, `local-lvm`) |
+| `CVPR2080019K160DGN` | Intel 320 160 GB | `tower-backup` (`/mnt/tower-backup`) |
+| `14190C20C158` | Crucial M500 240 GB | `tank` mirror member |
+| `S2TWNX0J101827` | Samsung PM863a 240 GB | `tank` mirror member (had 20 reallocated sectors on 2026-12-14) |
+| `26050609621000011` | FIKWOT FX991 1 TB NVMe | `nvme-lvm` |
+
+## Useful commands from this incident
+
+```bash
+# Is root read-only? Is the cluster filesystem alive?
+findmnt -no OPTIONS /
+timeout 5 ls /etc/pve >/dev/null && echo OK || echo HUNG
+# Web UI stuck? (Recv-Q at or near the backlog = not accepting connections)
+ss -tlnp | grep 8006
+# Kernel disk/link errors in a time window
+journalctl -k --since "YYYY-MM-DD HH:MM" --until "YYYY-MM-DD HH:MM" | grep -iE "ata|sd[a-z]|i/o error|ext4"
+# Which files were hit (inode numbers from the EXT4 messages)
+debugfs -R "ncheck <inode> <inode>" /dev/mapper/pve-root
+# Disk → port → model
+for d in /sys/block/sd*; do echo "$(basename $d) $(readlink -f $d | grep -o 'ata[0-9]*') $(cat $d/device/model)"; done
+# SMART essentials
+smartctl -A /dev/sdX | grep -iE "Reallocated|Pending|Uncorrect|CRC|Wear"
+# Back up a running container without pct (when /etc/pve is down)
+lxc-attach -n <id> -- tar czf - --one-file-system -C / . > /path/on/healthy/disk/ct<id>.tgz
+# ZFS
+zpool status tank; zpool clear tank; zpool scrub tank
+```
