@@ -2,17 +2,17 @@
 
 A home infrastructure lab where I practice running real services the way production teams do: segmented networks, least-privilege access, written change plans with rollbacks, and blameless postmortems.
 
-![Network diagram](docs/img/network-diagram.png)
+
 
 ## What's running
 
-| Layer | What | Notes |
-|---|---|---|
-| Compute | Proxmox VE 9, 3-node cluster | LVM-thin + ZFS mirror, host config backups encrypted off-box |
-| Network | MikroTik hAP ax² (RouterOS 7), Netgear GS108Ev4 | Home LAN, DMZ on VLAN 10, WireGuard remote access |
-| Edge | Caddy reverse proxy (LXC) | Automatic Let's Encrypt TLS for `chat.ragechat.app` |
-| App | Sharkord, a self-hosted voice and chat server (LXC) | Unprivileged container in the DMZ, default-deny firewall |
-| Backups | NietoNAS | Encrypted, rotated, with scheduled restore tests |
+| Layer   | What                                                | Notes                                                                            |
+| ------- | --------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Compute | Proxmox VE 9, 3-node cluster                        | LVM-thin + ZFS mirror, host config backups encrypted off-box                     |
+| Network | MikroTik hAP ax² (RouterOS 7), Netgear GS108Ev4     | Flat home LAN today (VLAN/DMZ Segmentation in progress), Wireguard Remote Access |
+| Edge    | Caddy reverse proxy (LXC)                           | Automatic Let's Encrypt TLS for `chat.ragechat.app`                              |
+| App     | Sharkord, a self-hosted voice and chat server (LXC) | Unprivileged container,  default-deny firewall                                   |
+| Backups | NietoNAS                                            | Nightly vzdump + GPG-Encrypted host configs to NFS, scheduled restore tests      |
 
 ## Highlights (start here)
 
@@ -49,4 +49,4 @@ Placeholders like `<PUBLIC_IP>`, `<WG_KEY_REDACTED>` and `<DDNS_HOSTNAME>` mark 
 
 ## Contact
 
-<your name> · [LinkedIn](https://www.linkedin.com/in/<you>) · open an issue on this repo
+Erick Nieto, contact info will be provided soon.
