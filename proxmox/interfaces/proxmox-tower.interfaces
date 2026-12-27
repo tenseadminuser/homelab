@@ -16,8 +16,6 @@ iface nic0 inet manual
 
 iface nic1 inet manual
 
-iface wlp3s0 inet manual
-
 auto vmbr0
 iface vmbr0 inet static
 	address 192.168.0.82/24
