@@ -41,6 +41,8 @@ The problem was found that evening during unrelated VLAN work, when the node's w
 
 ## Root cause
 
+> **Updated 2026-12-27:** the recurrence on 2026-12-23 showed the real root cause was the **failing Intel 320 boot disk**. See "Root cause (recurrence)" below. The original analysis is kept as written on Dec 16.
+
 **A poorly seated SATA connection on proxmox-tower** (data and/or power at the connector). It caused link errors on the boot disk, failed writes, and an automatic read-only remount of `/`, which took `pmxcfs` and the web UI down with it.
 
 Evidence:
@@ -53,6 +55,36 @@ Evidence:
 
 **Not the cause:** the VLAN/switch change (Stage 4). It only made the existing failure visible. The errors started at 02:56, before any switch work.
 
+## Recurrence 2026-12-23 (boot disk failed; tower rebuilt 2026-12-26; closed 2026-12-27)
+
+| Time | Event |
+|---|---|
+| before 04:15 | Root on proxmox-tower most likely went read-only overnight: the 04:15 `nightly-all` job **failed for CT 120/121** and sent a failure email, the **only alert that got through** |
+| evening | Root on proxmox-tower went read-only again; node rebooted, then the boot disk's **SATA data cable was replaced with a new one** |
+| 22:16:46 | Same pattern on `ata1` / sda (`PEPR216000F3160DGN`): `interface fatal error, connection status changed`, SError `10B8B LinkSeq DevExch`, hard link reset, link down to 1.5 Gbps / UDMA/33, `Aborted Command` write failures, aborted ext4 journal, `/` remounted read-only (`emergency_ro`) |
+| 22:20 | CT 120/121 running, `tank` healthy, `/etc/pve` readable. SMART on sda: realloc 0, uncorrectable 0, **CRC still 66** (no new CRC errors) |
+| 22:23 | Erick: reboot was **before** the cable swap; boot disk is on a **shared power lead**; **no alert email arrived**. Next: own PSU lead + different mobo SATA port |
+| 22:51 | After new cable + different mobo port + own power lead: **boot disk `PEPR216000F3160DGN` no longer detected, burnt smell**. Disk considered dead. Tower down; CT 120/121 offline; `tank` disks untouched. Next: inspect power leads/PSU for heat damage, copy `/etc/pve/nodes/proxmox-tower` from a surviving node, rebuild tower on a new boot disk and `zpool import tank` |
+| 23:05–00:36 | Configs saved on dell (`/root/tower-recovery/`), `pvecm delnode proxmox-tower` done; cleanup of tower's 2 old keys in `/etc/pve/priv/authorized_keys` + old node folder given. PVE reinstalled on an old 500 GB laptop HDD as stopgap, but its SMART self-test log showed **read failures on every test** → not used, tower not joined. **New 120 GB SATA SSD ordered, arriving Dec 24.** Sharkord offline until rebuild |
+| Dec 24 23:03 | PVE installed on new **Inland 256 GB SSD** (`IB25ADL0256S00992`), SMART PASSED; `zpool import` shows `tank` ONLINE (not yet imported) |
+| Dec 26 21:33 | Tower **rejoined cluster** (`pvecm add 192.168.0.80`; 3 nodes, quorate), `tank` imported with `-f`, `tower-backup` remounted, CT 120/121 configs restored from `/root/tower-recovery/`, **Sharkord back up**. Fresh SSH host keys + new root password (no keys restored). Next: reinstall per-node alerting + host-config backup from dell, test, lab-sync |
+
+### Root cause (recurrence): the Intel 320 boot disk itself was failing
+
+**The boot disk, Intel 320 160 GB `PEPR216000F3160DGN` (~2011, 21,000+ power-on hours), was failing in its own electronics.** It kept dropping off the SATA link until it died with a burnt smell and was no longer detected, not even in the BIOS.
+
+Evidence, by elimination:
+- **Data cable ruled out:** the same errors came back right after the boot disk's SATA cable was **replaced with a new one**.
+- **Motherboard port and power lead ruled out:** after moving to a **different motherboard SATA port** and its **own PSU power lead** (no splitter), the drive was no longer detected at all. The power plug showed no heat damage, and the other four disks on the same PSU and controller stayed healthy.
+- **The drive was the source:** the burnt smell came from the Intel 320 itself, and it disappeared from the BIOS.
+- **Same signature as Dec 16:** `DevExch` / `connection status changed` (the device vanishing from the link), with **no new CRC errors** (still 66). The drive was dropping off the bus, not receiving corrupted data. That points at the drive's own controller or power circuitry rather than the cable.
+
+**Updated reading of Dec 16:** reseating only made the symptoms go away for a week. The Intel 320 was most likely already failing then, and a loose connection was at most a contributing factor. In hindsight, "fixed by reseating, no parts replaced" was weak evidence for a cable cause.
+
+**Contributing factor (detection):** root went read-only overnight before 04:15, but **no alert was sent**. The postfix queue and the journal live on the failing root disk, and smartd stayed quiet because CRC didn't change. Only the backup job's failure email (sent by another path) got through. Fixed by follow-up #9 (`peer-watch`).
+
+**Resolution:** tower rebuilt on a new Inland 256 GB SSD (`IB25ADL0256S00992`), fresh PVE 9.3.1, rejoined the cluster, `tank` imported intact. No guest data lost.
+
 ## What went well
 - **Containers were already off the boot disk** (moved to `tank` in the earlier storage plan), so Sharkord kept running and its data was never at risk from the boot disk.
 - **The ZFS mirror** absorbed the M500 dropping out and repaired itself with a resilver and scrub.
@@ -64,19 +96,21 @@ Evidence:
 | # | Action | Why |
 |---|---|---|
 | 1 | ✅ **Done 2026-12-18:** `smartd` email (CRC, reallocated, pending), ZFS ZED email (pool degraded, scrub results), and a kernel-log watch (`sata-watch`) on all three nodes, via Proton SMTP. See `guides/disk-alerting.md` | The failure started at 02:56 and went unnoticed for ~19 h |
-| 2 | **Baseline recorded 2026-12-18** (see disk map). `smartd -R 199!` now mails on any CRC change, so no manual checks. Mark done ~2026-12-25 if no CRC-change mail arrives | A rising CRC count means the connection is going bad again |
+| 2 | ✅ **Closed 2026-12-27:** no longer applies, because the watched boot disk died 2026-12-23 and was replaced (smartd `-R 199!` still watches every disk, including the new SSD). Original item: **Baseline recorded 2026-12-18** (see disk map). `smartd -R 199!` now mails on any CRC change, so no manual checks. Mark done ~2026-12-25 if no CRC-change mail arrives | A rising CRC count means the connection is going bad again |
 | 3 | ✅ **Done 2026-12-18:** scrub runs 2nd Sunday 00:24 via `/etc/cron.d/zfsutils-linux`; ZED mails every scrub result (`ZED_NOTIFY_VERBOSE=1`) | Catches silent errors early |
 | 4 | ✅ **Done (checked 2026-12-16):** no `unused0` entries on CT 120/121 and `local-lvm` is empty. Ongoing rule: put new guests on `tank` or `nvme-lvm`, not the boot disk | A boot-disk failure then never touches guest data |
-| 5 | **Plan to retire the Intel 320 as boot disk** (~2011 SSD, 21,000+ power-on hours). Open 2026-12-22: no viable replacement drive chosen yet | Healthy today, but old. Its replacement can be planned now instead of rushed later |
-| 6 | **Cable hygiene in the tower:** replace the boot disk's SATA data cable (the one that failed was only reseated); label each disk by serial; avoid splitters or daisy chains where possible; secure cables so working inside the case doesn't disturb neighbours | Two disks were affected by connector problems in one evening |
+| 5 | ✅ **Done 2026-12-26 (forced):** Intel 320 boot disk died 2026-12-23; tower rebuilt on Inland 256 GB SSD `IB25ADL0256S00992`. Original item: **Plan to retire the Intel 320 as boot disk** (~2011 SSD, 21,000+ power-on hours). Open 2026-12-22: no viable replacement drive chosen yet | Healthy today, but old. Its replacement can be planned now instead of rushed later |
+| 6 | ✅ **Done (reported 2026-12-27):** cable hygiene completed. Original item: **Cable hygiene in the tower:** replace the boot disk's SATA data cable (the one that failed was only reseated); label each disk by serial; avoid splitters or daisy chains where possible; secure cables so working inside the case doesn't disturb neighbours | Two disks were affected by connector problems in one evening |
 | 7 | ✅ **Done 2026-12-20:** rescue copies deleted (`/root/tower-rescue/` on proxmox-dell, `/mnt/tower-backup/rescue/` on the tower), right after the first restore test PASS (#8). The protected pre-NAS vzdump baseline on `tower-backup` is kept | Don't confuse old copies with real backups |
 | 8 | ✅ **Done 2026-12-20:** job `nightly-all` (all guests, 04:15, retention 14/8/12) + nightly encrypted host-config backups (04:00) to NietoNAS, failure-only email tested; **restore test PASS**: CT 120 restored on proxmox-asus/local-lvm in 30 s + 8 s boot, `sharkord` active, data folder 40 MB. See `guides/proxmox-backups.md` | So recovery never depends on a manual rescue again |
+| 9 | ✅ **Done 2026-12-27:** `peer-watch` on all three nodes, each checking the other two every 5 min (SSH, writable `/` incl. write + fsync, `/etc/pve`), alert after 2 failures, 6 h repeats, RECOVERED mail. End-to-end test passed (2 PROBLEM + 2 RECOVERED emails). See `guides/disk-alerting.md` §5. Original item: **Off-box health check (new 2026-12-23):** another node (e.g. proxmox-dell) checks every 5 min that tower's `/` is writable (`ssh tower findmnt -no OPTIONS /`) and that it answers, and mails if not | On Dec 23 root went read-only and **no alert arrived**: Postfix's queue and the journal live on the failing root disk, and CRC didn't change so smartd stayed quiet |
 
 ## Disk map (proxmox-tower, after the fix: identify by serial, `sdX` names can change)
 
 | Serial | Model | Role | SMART baseline 2026-12-18 01:21 |
 |---|---|---|---|
-| `PEPR216000F3160DGN` | Intel 320 160 GB | **Boot disk** (LVM `pve`: root, swap, `local-lvm`) | CRC **66** (all from the incident), realloc 0, 21,261 h |
+| `IB25ADL0256S00992` | Inland SATA SSD 256 GB | **Boot disk since 2026-12-24 rebuild** | New: 0 h, realloc 0, uncorrectable 0, SMART PASSED |
+| `PEPR216000F3160DGN` | Intel 320 160 GB | **DEAD 2026-12-23 (burnt, removed).** Was boot disk (LVM `pve`: root, swap, `local-lvm`) | CRC **66** (all from the incident), realloc 0, 21,261 h |
 | `CVPR2080019K160DGN` | Intel 320 160 GB | `tower-backup` (`/mnt/tower-backup`) | CRC 0, realloc 0, 18,315 h |
 | `14190C20C158` | Crucial M500 240 GB | `tank` mirror member | CRC **2** (likely the incident disconnect), realloc 0, pending 0, 41,686 h |
 | `S2TWNX0J101827` | Samsung PM863a 240 GB | `tank` mirror member | CRC **139**, realloc **20**, reported-uncorrectable (187) **2250**: all unchanged since smartd's first log entry 2026-10-11, so historic (used drive). Pending 0, wear 99, 32,296 h. Weakest disk in `tank`; first candidate for replacement |
