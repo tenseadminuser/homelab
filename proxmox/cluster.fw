@@ -6,6 +6,7 @@ enable: 1
 
 10.10.10.0/24 # Wireguard VPN
 192.168.0.0/24 # for sharkord
+192.168.20.10 # claude-ops
 
 [RULES]
 

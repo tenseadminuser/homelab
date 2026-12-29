@@ -1,0 +1,10 @@
+[OPTIONS]
+
+enable: 1
+
+[RULES]
+
+IN ACCEPT -p udp -dport 40000 -log nolog # Media UDP
+IN ACCEPT -p tcp -dport 40000 -log nolog # Media TCP
+IN ACCEPT -source 192.168.10.52 -p tcp -dport 4991 -log nolog # Web from Caddy Only
+

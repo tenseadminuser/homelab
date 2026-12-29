@@ -1,0 +1,7 @@
+[OPTIONS]
+enable: 1
+policy_in: DROP
+
+[RULES]
+IN ACCEPT -source 192.168.0.156 -p tcp -dport 22 -log nolog # SSH from admin PC
+IN ACCEPT -source 10.10.10.0/24 -p tcp -dport 22 -log nolog # SSH over WireGuard
