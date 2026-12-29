@@ -15,7 +15,7 @@ PVE_USER="${PVE_USER:-root}"
 PVE_KEY="${PVE_KEY:-$HOME/.ssh/id_ed25519.1}"
 NODES=(proxmox-dell:192.168.0.80 proxmox-asus:192.168.0.81 proxmox-tower:192.168.0.82)
 CT_NODE=192.168.0.82                # node that runs CT 120/121 (pct exec must run there)
-declare -A CTS=([120]=sharkord [121]=proxy)
+declare -A CTS=([120]=sharkord [121]=proxy [130]=claude-ops)
 
 # MikroTik: "hap" is an alias in ~/.ssh/config for a read-only router user
 # whose group lacks the "sensitive" policy, so it can never export secrets.
@@ -26,7 +26,7 @@ pve() { ssh -i "$PVE_KEY" -o BatchMode=yes -o ConnectTimeout=10 "$PVE_USER@$1" "
 umask 077                                   # raw files readable by you only
 tmp="$(mktemp -d "${RAW}.new.XXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT                # only ever removes this run's temp dir
-mkdir -p "$tmp"/network/mikrotik "$tmp"/proxmox/{interfaces,containers} \
+mkdir -p "$tmp"/network/mikrotik "$tmp"/proxmox/{interfaces,containers,firewall} \
          "$tmp"/services/{sharkord,caddy}
 
 echo "→ MikroTik export (RouterOS 7 hides passwords and private keys by default — never add show-sensitive)"
@@ -48,6 +48,11 @@ for id in "${!CTS[@]}"; do
   # /etc/pve is cluster-wide, so any node can read any container's config.
   pve "$first_ip" "cat /etc/pve/nodes/*/lxc/$id.conf" \
     > "$tmp/proxmox/containers/$id-${CTS[$id]}.conf"
+  # Not every container has its own firewall file, so check first.
+  if pve "$first_ip" "test -f /etc/pve/firewall/$id.fw"; then
+    pve "$first_ip" "cat /etc/pve/firewall/$id.fw" \
+      > "$tmp/proxmox/firewall/$id-${CTS[$id]}.fw"
+  fi
 done
 
 echo "→ Cluster storage, backup jobs, notification routing"
