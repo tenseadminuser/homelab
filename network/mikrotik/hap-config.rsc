@@ -33,6 +33,7 @@
 /interface wifi set [ find default-name=wifi2 ] channel.skip-dfs-channels=10min-cac configuration.country="United States" .mode=ap .ssid=CyberFunk disabled=no security.authentication-types=wpa2-psk,wpa3-psk .ft=yes .ft-over-ds=yes
 /interface wireguard add listen-port=13231 mtu=1420 name=wg-home
 /interface vlan add comment="DMZ - internet-facing homelab services (Sharkord, Caddy)" interface=bridge name=vlan10-dmz vlan-id=10
+/interface vlan add comment="MGMT - admin tools (claude-ops)" interface=bridge name=vlan20-mgmt vlan-id=20
 /disk settings set auto-media-interface=bridge auto-media-sharing=yes auto-smb-sharing=yes
 /interface list member add comment=defconf interface=bridge list=LAN
 /interface list member add comment=defconf interface=ether1 list=WAN
@@ -42,6 +43,7 @@
 /ip address add address=192.168.0.1/24 comment=defconf interface=bridge network=192.168.0.0
 /ip address add address=10.10.10.1/24 interface=wg-home network=10.10.10.0
 /ip address add address=192.168.10.1/24 comment="DMZ gateway" interface=vlan10-dmz network=192.168.10.0
+/ip address add address=192.168.20.1/24 comment="Management gateway" interface=vlan20-mgmt network=192.168.20.0
 /ip dhcp-client add comment=defconf interface=ether1 name=client1 use-peer-dns=no
 /ip dhcp-server add address-pool=dhcp interface=bridge name=defconf
 /ip dhcp-server add address-pool=dmz-pool interface=vlan10-dmz lease-time=1d name=lab-dhcp
@@ -50,9 +52,13 @@
 /ip dns set allow-remote-requests=yes servers=<PUBLIC_IP>,<PUBLIC_IP>,2606:4700:4700::1113,2606:4700:4700::1003
 /ip firewall filter add action=accept chain=input comment="defconf: accept established,related,untracked" connection-state=established,related,untracked
 /ip firewall filter add action=drop chain=input comment="defconf: drop invalid" connection-state=invalid
+/ip firewall filter add action=drop chain=input comment="MGMT: ping gateway only" dst-address=!192.168.20.1 in-interface=vlan20-mgmt protocol=icmp
 /ip firewall filter add action=accept chain=input comment="defconf: accept ICMP" protocol=icmp
 /ip firewall filter add action=accept chain=input comment="defconf: accept to local loopback (for CAPsMAN)" dst-address=127.0.0.1 in-interface=lo src-address=127.0.0.1
 /ip firewall filter add action=accept chain=input comment=WireGuard dst-port=13231 protocol=udp
+/ip firewall filter add action=accept chain=input comment="MGMT: DNS" dst-port=53 in-interface=vlan20-mgmt protocol=udp
+/ip firewall filter add action=accept chain=input comment="MGMT: DNS over TCP" dst-port=53 in-interface=vlan20-mgmt protocol=tcp
+/ip firewall filter add action=drop chain=input comment="MGMT: no router admin" in-interface=vlan20-mgmt
 /ip firewall filter add action=drop chain=input comment="defconf: drop all not coming from LAN" in-interface-list=!LAN
 /ip firewall filter add action=accept chain=forward comment="defconf: accept in ipsec policy" ipsec-policy=in,ipsec
 /ip firewall filter add action=accept chain=forward comment="defconf: accept out ipsec policy" ipsec-policy=out,ipsec
@@ -72,6 +78,12 @@
 /ip firewall filter add action=accept chain=input comment="DMZ: DNS over TCP" dst-port=53 in-interface=vlan10-dmz protocol=tcp
 /ip firewall filter add action=accept chain=input comment="DMZ: ping gateway" dst-address=192.168.10.1 in-interface=vlan10-dmz protocol=icmp
 /ip firewall filter add action=drop chain=input comment="DMZ: no router admin" in-interface=vlan10-dmz
+/ip firewall filter add action=accept chain=forward comment="MGMT: claude-ops -> nodes" dst-address=192.168.0.80-192.168.0.82 dst-port=22,8006 protocol=tcp src-address=192.168.20.10
+/ip firewall filter add action=accept chain=forward comment="MGMT: web out (Claude API, apt)" dst-port=80,443 out-interface-list=WAN protocol=tcp src-address=192.168.20.0/24
+/ip firewall filter add action=drop chain=forward comment="MGMT: block everything else out" src-address=192.168.20.0/24
+/ip firewall filter add action=accept chain=forward comment="MGMT: SSH from admin PC" dst-address=192.168.20.0/24 dst-port=22 protocol=tcp src-address=192.168.0.156
+/ip firewall filter add action=accept chain=forward comment="MGMT: SSH over WireGuard" dst-address=192.168.20.0/24 dst-port=22 protocol=tcp src-address=10.10.10.0/24
+/ip firewall filter add action=drop chain=forward comment="MGMT: block everything else in" dst-address=192.168.20.0/24
 /ip firewall nat add action=masquerade chain=srcnat comment="defconf: masquerade" ipsec-policy=out,none out-interface-list=WAN
 /ip firewall nat add action=redirect chain=dstnat comment="force DNS UDP" dst-address-type=!local dst-port=53 in-interface-list=LAN protocol=udp to-ports=53
 /ip firewall nat add action=redirect chain=dstnat comment="force DNS TCP" dst-address-type=!local dst-port=53 in-interface-list=LAN protocol=tcp to-ports=53
@@ -113,3 +125,4 @@
 /interface bridge port add bridge=bridge comment=defconf interface=wifi1
 /interface bridge port add bridge=bridge comment=defconf interface=wifi2
 /interface bridge vlan add bridge=bridge comment="DMZ VLAN 10" tagged=bridge,ether2 vlan-ids=10
+/interface bridge vlan add bridge=bridge comment="MGMT VLAN 20" tagged=bridge,ether2 vlan-ids=20
